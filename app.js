@@ -1,15 +1,16 @@
+import {personMask} from './mask.js';
 import {loadVideo,waitForFrame} from './media.js';
 import {clamp,fitBox,scaleBox,medianFrames,detectComponents,anchorHistogram,buildTracks,boxAt} from './engine.js';
 const $=id=>document.getElementById(id);
 const video=$('video'),canvas=$('preview'),ctx=canvas.getContext('2d'),bgCanvas=document.createElement('canvas'),bgCtx=bgCanvas.getContext('2d',{willReadFrequently:true}),sampleCanvas=document.createElement('canvas'),sampleCtx=sampleCanvas.getContext('2d',{willReadFrequently:true}),layer=document.createElement('canvas'),layerCtx=layer.getContext('2d');
+const maskFrame=document.createElement('canvas'),maskFrameCtx=maskFrame.getContext('2d',{willReadFrequently:true}),maskCanvas=document.createElement('canvas'),maskCtx=maskCanvas.getContext('2d');
+let maskBackground=null,maskCache=null,maskFallback=false;
 const fileInput=$('fileInput'),bgInput=$('bgInput'),stage=$('stage'),scrub=$('scrubber');
 let loadController=null;
 let file=null,url=null,loaded=false,view='original',mode='',busy=false,cancelled=false,background=false,anchors=[],track=[],scan=[],trackW=0,trackH=0,drag=null,clonePoint=null,cloneStroke=null,undo=[],downloadUrl=null,toastTimer,raf=0;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const fmt=t=>{t=Math.max(0,t||0);return String(Math.floor(t/60)).padStart(2,'0')+':'+(t%60).toFixed(2).padStart(5,'0');};
 const paused=()=>{video.pause();$('play').textContent='▶';};
-const mpx=()=>Number($('margin').value)*canvas.width/1000;
-const fpx=()=>Number($('feather').value)*canvas.width/1000;
 const trimTime=(t,v=video)=>Math.max(0,Math.min(Math.max(0,v.duration-.025),t));
 function toast(msg,error=false){clearTimeout(toastTimer);$('toast').textContent=msg;$('toast').className='toast'+(error?' error':'');toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),4200)}
 function status(id,msg,ok=false){$(id).textContent=msg;$(id).classList.toggle('ready',ok)}
@@ -22,6 +23,7 @@ function discardOutput(){if(downloadUrl)URL.revokeObjectURL(downloadUrl);downloa
 function refresh(){
  const ids=['prev','play','next','fullscreen','scrubber','generateBg','importBg','selectPerson'];
  for(const id of ids)$(id).disabled=!loaded||busy;
+ for(const id of ['margin','feather','sensitivity','format','fps','audio'])$(id).disabled=busy;
  $('editBg').disabled=!background||busy;$('trackPerson').disabled=!loaded||!background||!anchors.length||busy;
  $('removeAnchor').disabled=!anchors.some(a=>Math.abs(a.t-video.currentTime)<.12)||busy;
  $('exportBtn').disabled=$('exportTop').disabled=!background||!track.length||busy||!formatOptions.length;
@@ -41,7 +43,7 @@ function seek(v,t){
 }
 function meta(v){return waitForFrame(v);}
 function clearProject(){
- paused();video.removeAttribute('src');video.load();if(url)URL.revokeObjectURL(url);stage.style.removeProperty('aspect-ratio');url=null;file=null;loaded=false;view='original';mode='';background=false;anchors=[];track=[];scan=[];undo=[];clonePoint=null;drag=null;cloneStroke=null;discardOutput();$('clonePanel').classList.add('hidden');$('bgThumb').replaceChildren(Object.assign(document.createElement('span'),{textContent:'背景プレビュー'}));$('empty').classList.remove('hidden');$('canvasWrap').classList.add('hidden');$('videoTrack').classList.remove('loaded');$('fileName').textContent='新規プロジェクト';$('fileMeta').textContent='動画未選択';$('clipName').textContent='読み込み待ち';$('duration').textContent='00:00.00';$('time').textContent='00:00.00';$('playhead').style.left='0%';$('trackStatus').textContent='未選択';updateAnchors();refresh();
+ paused();video.removeAttribute('src');video.load();if(url)URL.revokeObjectURL(url);stage.style.removeProperty('aspect-ratio');maskBackground=null;maskCache=null;maskFallback=false;url=null;file=null;loaded=false;view='original';mode='';background=false;anchors=[];track=[];scan=[];undo=[];clonePoint=null;drag=null;cloneStroke=null;discardOutput();$('clonePanel').classList.add('hidden');$('bgThumb').replaceChildren(Object.assign(document.createElement('span'),{textContent:'背景プレビュー'}));$('empty').classList.remove('hidden');$('canvasWrap').classList.add('hidden');$('videoTrack').classList.remove('loaded');$('fileName').textContent='新規プロジェクト';$('fileMeta').textContent='動画未選択';$('clipName').textContent='読み込み待ち';$('duration').textContent='00:00.00';$('time').textContent='00:00.00';$('playhead').style.left='0%';$('trackStatus').textContent='未選択';updateAnchors();refresh();
 }
 async function openFile(f){
  if(!f||busy)return;clearProject();$('loadError').hidden=true;showPanel('background');file=f;url=URL.createObjectURL(f);lock(true);progress('動画を読み込み中','動画情報を確認しています…',.2);loadController=new AbortController();
@@ -64,34 +66,53 @@ function activeBox(t){
 function scaledBackground(){
  if(!background)return;ctx.drawImage(bgCanvas,0,0,canvas.width,canvas.height);
 }
-function padded(b,margin=mpx()){return {x:b.x-margin,y:b.y-margin,w:b.w+2*margin,h:b.h+2*margin};}
-function gradient(c,size,start,end,feather,horizontal){
- const g=c.createLinearGradient(0,0,horizontal?size:0,horizontal?0:size);
- const stops=[[clamp((start-feather)/size,0,1),0],[clamp(start/size,0,1),1],[clamp(end/size,0,1),1],[clamp((end+feather)/size,0,1),0]];
- // At canvas edges where the opaque part extends beyond the image, keep it opaque.
- if(start<=0){stops[0]=[0,1];stops[1]=[0,1];}else if(start-feather<0){stops[0]=[0,clamp(1-start/feather,0,1)];}
- if(end>=size){stops[2]=[1,1];stops[3]=[1,1];}else if(end+feather>size){stops[3]=[1,clamp(1-(size-end)/feather,0,1)];}
- for(const [pos,alpha] of stops)g.addColorStop(pos,'rgba(255,255,255,'+alpha+')');return g;
+// Generate a fresh pixel mask from the current decoded frame. Limit analysis
+// resolution for mobile memory/CPU; compositing still uses original resolution.
+function prepareMask(v,box){
+ const scale=Math.min(1,640/Math.max(v.videoWidth,v.videoHeight),Math.sqrt(240000/(v.videoWidth*v.videoHeight)));
+ const W=Math.max(1,Math.round(v.videoWidth*scale)),H=Math.max(1,Math.round(v.videoHeight*scale));
+ const sx=W/v.videoWidth,sy=H/v.videoHeight;
+ const radius=Number($('margin').value)*W/1000,feather=Number($('feather').value)*W/1000,threshold=Number($('sensitivity').value);
+ const key=[v.currentTime,box.x,box.y,box.w,box.h,radius,feather,threshold].join('|');
+ if(maskCache?.v===v&&maskCache.key===key){maskFallback=maskCache.fallback;return;}
+ if(maskFrame.width!==W||maskFrame.height!==H){maskFrame.width=W;maskFrame.height=H;maskCanvas.width=W;maskCanvas.height=H;maskBackground=null;}
+ if(!maskBackground){maskFrameCtx.drawImage(bgCanvas,0,0,W,H);maskBackground=maskFrameCtx.getImageData(0,0,W,H).data;}
+ maskFrameCtx.drawImage(v,0,0,W,H);
+ const frame=maskFrameCtx.getImageData(0,0,W,H).data;
+ const result=personMask(frame,maskBackground,W,H,scaleBox(box,sx,sy),{threshold,radius,feather});
+ const image=maskCtx.createImageData(result.width,result.height);
+ for(let i=0;i<result.alpha.length;i++){const p=i*4;image.data[p]=0;image.data[p+1]=200;image.data[p+2]=255;image.data[p+3]=result.alpha[i];}
+ maskCtx.clearRect(0,0,W,H);maskCtx.putImageData(image,result.x,result.y);
+ maskFallback=result.fallback;maskCache={v,key,fallback:result.fallback};
 }
 function compose(out,outctx,v,box){
  const W=out.width,H=out.height;outctx.drawImage(bgCanvas,0,0,W,H);if(!box)return;
- const b=padded(box,Number($('margin').value)*W/1000),feather=Number($('feather').value)*W/1000;
- if(feather<.1){const x=clamp(b.x,0,W),y=clamp(b.y,0,H),w=clamp(b.x+b.w,0,W)-x,h=clamp(b.y+b.h,0,H)-y;if(w>0&&h>0)outctx.drawImage(v,x,y,w,h,x,y,w,h);return;}
+ prepareMask(v,box);
  layerCtx.globalCompositeOperation='source-over';layerCtx.clearRect(0,0,W,H);layerCtx.drawImage(v,0,0,W,H);
- layerCtx.globalCompositeOperation='destination-in';layerCtx.fillStyle=gradient(layerCtx,W,b.x,b.x+b.w,feather,true);layerCtx.fillRect(0,0,W,H);layerCtx.fillStyle=gradient(layerCtx,H,b.y,b.y+b.h,feather,false);layerCtx.fillRect(0,0,W,H);layerCtx.globalCompositeOperation='source-over';outctx.drawImage(layer,0,0,W,H);
+ layerCtx.globalCompositeOperation='destination-in';layerCtx.drawImage(maskCanvas,0,0,W,H);
+ layerCtx.globalCompositeOperation='source-over';outctx.drawImage(layer,0,0,W,H);
 }
 function overlay(b,mask=false){
- if(!b)return;const p=padded(b),s=Math.max(1,canvas.width/650);
- ctx.save();if(mask){ctx.fillStyle='rgba(10,18,27,.62)';ctx.beginPath();ctx.rect(0,0,canvas.width,canvas.height);ctx.rect(p.x,p.y,p.w,p.h);ctx.fill('evenodd');ctx.fillStyle='rgba(0,200,255,.17)';ctx.fillRect(p.x,p.y,p.w,p.h);}
- ctx.strokeStyle='#00c8ff';ctx.lineWidth=2*s;ctx.setLineDash([5*s,4*s]);ctx.strokeRect(p.x,p.y,p.w,p.h);ctx.setLineDash([]);ctx.strokeStyle='#ff63c6';ctx.lineWidth=2*s;ctx.strokeRect(b.x,b.y,b.w,b.h);ctx.restore();
+ if(!b)return;
+ const W=canvas.width,H=canvas.height;
+ if(mask&&background){
+  prepareMask(video,b);
+  // Darken only the removed area; the cyan tint shows the actual retained alpha.
+  layerCtx.globalCompositeOperation='source-over';layerCtx.clearRect(0,0,W,H);layerCtx.fillStyle='rgba(10,18,27,.65)';layerCtx.fillRect(0,0,W,H);
+  layerCtx.globalCompositeOperation='destination-out';layerCtx.drawImage(maskCanvas,0,0,W,H);layerCtx.globalCompositeOperation='source-over';
+  ctx.drawImage(layer,0,0);ctx.save();ctx.globalAlpha=.28;ctx.drawImage(maskCanvas,0,0,W,H);ctx.restore();
+ }else if(mode==='select'){
+  // Rectangle is only the manual tracking hint, not the final mask.
+  ctx.save();ctx.strokeStyle='#ff63c6';ctx.lineWidth=2*Math.max(1,W/650);ctx.strokeRect(b.x,b.y,b.w,b.h);ctx.restore();
+ }
 }
 function render(){
- if(!loaded||video.readyState<2)return;const a=activeBox(video.currentTime),b=a?.box;
+ if(!loaded||video.readyState<2)return;maskFallback=false;const a=activeBox(video.currentTime),b=a?.box;
  if(view==='background')scaledBackground();else if(view==='clean'&&background&&track.length)compose(canvas,ctx,video,b);else{ctx.drawImage(video,0,0,canvas.width,canvas.height);if(view==='mask'||mode==='select')overlay(b,view==='mask');}
  if(drag&&mode==='select'&&drag.box){ctx.save();ctx.strokeStyle='#00c8ff';ctx.fillStyle='rgba(0,200,255,.15)';ctx.lineWidth=Math.max(2,canvas.width/450);ctx.fillRect(drag.box.x,drag.box.y,drag.box.w,drag.box.h);ctx.strokeRect(drag.box.x,drag.box.y,drag.box.w,drag.box.h);ctx.restore();}
  if(view==='background'&&clonePoint){ctx.save();ctx.strokeStyle='#00c8ff';ctx.lineWidth=2;let s=8*canvas.width/1000;ctx.beginPath();ctx.moveTo(clonePoint.x-s,clonePoint.y);ctx.lineTo(clonePoint.x+s,clonePoint.y);ctx.moveTo(clonePoint.x,clonePoint.y-s);ctx.lineTo(clonePoint.x,clonePoint.y+s);ctx.stroke();ctx.restore();}
  $('canvasLabel').textContent={original:'元動画',clean:'除去後',mask:'保持領域',background:'復元背景'}[view];
- $('canvasHelp').textContent=mode==='select'?'残したい人物の全身をドラッグで囲む':mode==='cloneSource'?'コピーしたい背景の位置をタップ':mode==='clonePaint'?'消したい部分をなぞる':view==='mask'?'青い枠内の元映像を保持します':'';
+ $('canvasHelp').textContent=mode==='select'?'残したい人物の全身をドラッグで囲む':mode==='cloneSource'?'コピーしたい背景の位置をタップ':mode==='clonePaint'?'消したい部分をなぞる':(view==='mask'||view==='clean')&&maskFallback?'輪郭検出が不十分：保持範囲を要確認':view==='mask'?(background?'青い部分を残します':'先に背景を生成してください'):'';
  $('time').textContent=fmt(video.currentTime);scrub.value=video.currentTime;$('playhead').style.left=(video.currentTime/video.duration*100)+'%';$('trackStatus').textContent=track.length?(a?.quality<.28?'追跡要確認':'追跡済み'):anchors.length?'人物指定済み':'未指定';$('removeAnchor').disabled=busy||!anchors.some(a=>Math.abs(a.t-video.currentTime)<.12);
 }
 function updateLoop(){if(!video.paused&&!video.ended){render();raf=requestAnimationFrame(updateLoop);}}
@@ -107,7 +128,7 @@ async function generateBackground(){
   bgCanvas.width=w;bgCanvas.height=h;bgCtx.putImageData(new ImageData(pixels,w,h),0,0);background=true;undo=[];track=[];scan=[];discardOutput();updateBgThumb();view='background';showPanel('person');toast('背景を生成しました');
  }catch(e){toast(e.message,true);}finally{await seek(video,current).catch(()=>{});lock(false);render();}
 }
-function updateBgThumb(){const img=document.createElement('img');img.alt='復元した背景';img.src=bgCanvas.toDataURL('image/jpeg',.8);$('bgThumb').replaceChildren(img);}
+function updateBgThumb(){maskBackground=null;maskCache=null;const img=document.createElement('img');img.alt='復元した背景';img.src=bgCanvas.toDataURL('image/jpeg',.8);$('bgThumb').replaceChildren(img);}
 async function importBackground(f){
  if(!loaded||busy||!f)return;const uri=URL.createObjectURL(f),im=new Image();im.src=uri;
  try{await im.decode();if(Math.abs(im.width/im.height-canvas.width/canvas.height)>.025)throw Error('元動画と縦横比が一致する背景画像を使ってください');bgCanvas.width=im.width;bgCanvas.height=im.height;bgCtx.drawImage(im,0,0);background=true;track=[];scan=[];undo=[];discardOutput();updateBgThumb();setView('background');showPanel('person');toast('背景画像を読み込みました');}
@@ -206,7 +227,7 @@ $('generateBg').onclick=generateBackground;$('importBg').onclick=()=>bgInput.cli
 $('editBg').onclick=()=>{paused();view='background';mode='cloneSource';$('clonePanel').classList.remove('hidden');render();refresh();revealStage();};$('cloneSource').onclick=()=>{mode='cloneSource';render();revealStage();};$('clonePaint').onclick=()=>{mode=clonePoint?'clonePaint':'cloneSource';render();revealStage();};$('finishBg').onclick=()=>{mode='';clonePoint=null;$('clonePanel').classList.add('hidden');updateBgThumb();render();};$('undoBg').onclick=()=>{if(undo.length){bgCtx.putImageData(undo.pop(),0,0);updateBgThumb();track=[];scan=[];discardOutput();refresh();render();}};
 $('selectPerson').onclick=()=>{paused();mode='select';view='original';$('clonePanel').classList.add('hidden');render();refresh();revealStage();};$('trackPerson').onclick=runTracking;
 $('removeAnchor').onclick=()=>{const index=anchors.findIndex(a=>Math.abs(a.t-video.currentTime)<.12);if(index>=0){anchors.splice(index,1);track=[];scan=[];discardOutput();view='original';updateAnchors();render();}};
-for(const id of ['margin','feather','brush','sensitivity'])$(id).oninput=()=>{$(id+'Val').textContent=id==='sensitivity'?(Number($(id).value)<23?'高':Number($(id).value)>38?'低':'標準'):$(id).value+' px';if(id!=='brush'){discardOutput();render();}};
+for(const id of ['margin','feather','brush','sensitivity'])$(id).oninput=()=>{$(id+'Val').textContent=id==='sensitivity'?(Number($(id).value)<23?'高':Number($(id).value)>38?'低':'標準'):$(id).value+' px';if(id!=='brush'){discardOutput();if(background&&activeBox(video.currentTime)&&view!=='clean'&&mode===''){view='mask';refresh();}render();}};
 for(const id of ['fps','format','audio'])$(id).onchange=discardOutput;
 $('exportBtn').onclick=exportVideo;$('exportTop').onclick=()=>{showPanel('export');if(!matchMedia('(max-width: 740px)').matches)exportVideo();};$('cancel').onclick=()=>{cancelled=true;loadController?.abort();$('progressText').textContent='キャンセルしています…';};
 document.addEventListener('keydown',e=>{if(e.target.matches('input,select,button')||!loaded||busy)return;if(e.code==='Space'){e.preventDefault();$('play').click();}if(e.key==='ArrowLeft')$('prev').click();if(e.key==='ArrowRight')$('next').click();if(e.key==='Escape'){mode='';drag=null;render();}});

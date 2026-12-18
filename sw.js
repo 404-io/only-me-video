@@ -1,5 +1,5 @@
-const CACHE = 'onlyme-shell-v2';
-const ASSETS = ['./', './index.html', './style.css', './app.js', './engine.js', './media.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE = 'onlyme-shell-v3';
+const ASSETS = ['./', './index.html', './style.css', './app.js', './engine.js', './mask.js', './media.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
 });
