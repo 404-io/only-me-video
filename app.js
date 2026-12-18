@@ -1,7 +1,9 @@
+import {loadVideo,waitForFrame} from './media.js';
 import {clamp,fitBox,scaleBox,medianFrames,detectComponents,anchorHistogram,buildTracks,boxAt} from './engine.js';
 const $=id=>document.getElementById(id);
 const video=$('video'),canvas=$('preview'),ctx=canvas.getContext('2d'),bgCanvas=document.createElement('canvas'),bgCtx=bgCanvas.getContext('2d',{willReadFrequently:true}),sampleCanvas=document.createElement('canvas'),sampleCtx=sampleCanvas.getContext('2d',{willReadFrequently:true}),layer=document.createElement('canvas'),layerCtx=layer.getContext('2d');
 const fileInput=$('fileInput'),bgInput=$('bgInput'),stage=$('stage'),scrub=$('scrubber');
+let loadController=null;
 let file=null,url=null,loaded=false,view='original',mode='',busy=false,cancelled=false,background=false,anchors=[],track=[],scan=[],trackW=0,trackH=0,drag=null,clonePoint=null,cloneStroke=null,undo=[],downloadUrl=null,toastTimer,raf=0;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const fmt=t=>{t=Math.max(0,t||0);return String(Math.floor(t/60)).padStart(2,'0')+':'+(t%60).toFixed(2).padStart(5,'0');};
@@ -13,7 +15,8 @@ function toast(msg,error=false){clearTimeout(toastTimer);$('toast').textContent=
 function status(id,msg,ok=false){$(id).textContent=msg;$(id).classList.toggle('ready',ok)}
 function progress(title,desc,p){$('progressOverlay').classList.remove('hidden');$('progressTitle').textContent=title;$('progressText').textContent=desc;$('progressBar').style.width=Math.round(clamp(p,0,1)*100)+'%';}
 function lock(on){busy=on;if(on){paused();cancelled=false;}else{$('progressOverlay').classList.add('hidden');}refresh();}
-function revealStage(){if(window.innerWidth<=740)stage.scrollIntoView({block:'center',behavior:'smooth'});}
+function revealStage(){} // Preview remains visible in the mobile workspace.
+function showPanel(name){for(const panel of document.querySelectorAll('[data-tool]'))panel.classList.toggle('tool-active',panel.dataset.tool===name);for(const btn of document.querySelectorAll('[data-panel]'))btn.setAttribute('aria-pressed',String(btn.dataset.panel===name));}
 function checkCancel(){if(cancelled)throw Error('キャンセルしました');}
 function discardOutput(){if(downloadUrl)URL.revokeObjectURL(downloadUrl);downloadUrl=null;$('downloadArea').replaceChildren();}
 function refresh(){
@@ -36,16 +39,16 @@ function seek(v,t){
   const timer=setTimeout(fail,8000);v.addEventListener('seeked',done,{once:true});v.addEventListener('error',fail,{once:true});v.currentTime=target;
  });
 }
-function meta(v){return new Promise((res,rej)=>{if(v.readyState>=2){res();return;}const done=()=>{clearTimeout(timer);v.removeEventListener('error',err);res()};const err=()=>{clearTimeout(timer);v.removeEventListener('loadeddata',done);rej(Error('動画を読み込めませんでした。対応する形式の動画をお試しください。'))};const timer=setTimeout(err,12000);v.addEventListener('loadeddata',done,{once:true});v.addEventListener('error',err,{once:true});});}
+function meta(v){return waitForFrame(v);}
 function clearProject(){
- paused();if(url)URL.revokeObjectURL(url);url=null;file=null;loaded=false;view='original';mode='';background=false;anchors=[];track=[];scan=[];undo=[];clonePoint=null;drag=null;cloneStroke=null;discardOutput();$('clonePanel').classList.add('hidden');$('bgThumb').replaceChildren(Object.assign(document.createElement('span'),{textContent:'背景プレビュー'}));$('empty').classList.remove('hidden');$('canvasWrap').classList.add('hidden');$('videoTrack').classList.remove('loaded');$('fileName').textContent='新規プロジェクト';$('fileMeta').textContent='動画未選択';$('clipName').textContent='読み込み待ち';$('duration').textContent='00:00.00';$('time').textContent='00:00.00';$('playhead').style.left='0%';$('trackStatus').textContent='未選択';updateAnchors();refresh();
+ paused();video.removeAttribute('src');video.load();if(url)URL.revokeObjectURL(url);stage.style.removeProperty('aspect-ratio');url=null;file=null;loaded=false;view='original';mode='';background=false;anchors=[];track=[];scan=[];undo=[];clonePoint=null;drag=null;cloneStroke=null;discardOutput();$('clonePanel').classList.add('hidden');$('bgThumb').replaceChildren(Object.assign(document.createElement('span'),{textContent:'背景プレビュー'}));$('empty').classList.remove('hidden');$('canvasWrap').classList.add('hidden');$('videoTrack').classList.remove('loaded');$('fileName').textContent='新規プロジェクト';$('fileMeta').textContent='動画未選択';$('clipName').textContent='読み込み待ち';$('duration').textContent='00:00.00';$('time').textContent='00:00.00';$('playhead').style.left='0%';$('trackStatus').textContent='未選択';updateAnchors();refresh();
 }
 async function openFile(f){
- if(!f||busy)return;clearProject();file=f;url=URL.createObjectURL(f);video.src=url;video.muted=true;lock(true);progress('動画を読み込み中','動画情報を確認しています…',.2);
- try{await meta(video);checkCancel();if(!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth)throw Error('動画の長さ・解像度を取得できません');
+ if(!f||busy)return;clearProject();$('loadError').hidden=true;showPanel('background');file=f;url=URL.createObjectURL(f);lock(true);progress('動画を読み込み中','動画情報を確認しています…',.2);loadController=new AbortController();
+ try{await loadVideo(video,url,{signal:loadController.signal});checkCancel();if(!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth)throw Error('動画の長さ・解像度を取得できません');
   loaded=true;canvas.width=video.videoWidth;canvas.height=video.videoHeight;layer.width=canvas.width;layer.height=canvas.height;stage.style.aspectRatio=String(canvas.width/canvas.height);$('fileName').textContent=f.name;$('fileMeta').textContent=canvas.width+' × '+canvas.height+' · '+fmt(video.duration);$('duration').textContent=fmt(video.duration);$('clipName').textContent=f.name;$('videoTrack').classList.add('loaded');scrub.max=video.duration;scrub.value=0;
   const ruler=$('ruler');[...ruler.children].forEach((el,i)=>el.textContent=fmt(video.duration*i/4).slice(0,5));$('empty').classList.add('hidden');$('canvasWrap').classList.remove('hidden');await seek(video,0);render();toast('動画を読み込みました。背景を生成してください。');
- }catch(e){clearProject();toast(e.message,true);}finally{lock(false);render();}
+ }catch(e){clearProject();$('loadError').textContent=e.message;$('loadError').hidden=false;toast(e.message,true);}finally{loadController=null;lock(false);render();}
 }
 function setView(v){if(!loaded)return;view=v;mode='';$('clonePanel').classList.add('hidden');render();refresh();}
 function updateAnchors(){
@@ -96,18 +99,18 @@ video.addEventListener('play',()=>{cancelAnimationFrame(raf);$('play').textConte
 async function generateBackground(){
  if(!loaded||busy)return;const current=video.currentTime;lock(true);progress('背景を復元中','フレームを抽出しています…',0);
  try{
-  const size=Math.min(1,Math.sqrt(900000/(canvas.width*canvas.height)));const w=Math.round(canvas.width*size),h=Math.round(canvas.height*size);
+  const size=Math.min(1,Math.sqrt((matchMedia('(max-width: 740px)').matches?480000:900000)/(canvas.width*canvas.height)));const w=Math.round(canvas.width*size),h=Math.round(canvas.height*size);
   sampleCanvas.width=w;sampleCanvas.height=h;
-  const N=Math.min(39,Math.max(15,Math.ceil(video.duration*4)))|1,samples=[];
+  const N=Math.min(matchMedia('(max-width: 740px)').matches?23:39,Math.max(15,Math.ceil(video.duration*4)))|1,samples=[];
   for(let i=0;i<N;i++){checkCancel();await seek(video,video.duration*i/(N-1));sampleCtx.drawImage(video,0,0,w,h);samples.push(sampleCtx.getImageData(0,0,w,h).data);progress('背景を復元中','フレームを抽出 '+(i+1)+' / '+N,(i+1)/N*.48);}
   const pixels=await medianFrames(samples,w,h,p=>progress('背景を復元中','画素の中央値を計算しています…',.48+p*.52),()=>cancelled);checkCancel();
-  bgCanvas.width=w;bgCanvas.height=h;bgCtx.putImageData(new ImageData(pixels,w,h),0,0);background=true;undo=[];track=[];scan=[];discardOutput();updateBgThumb();view='background';revealStage();toast('背景を生成しました。残った人物は背景修正で消せます。');
+  bgCanvas.width=w;bgCanvas.height=h;bgCtx.putImageData(new ImageData(pixels,w,h),0,0);background=true;undo=[];track=[];scan=[];discardOutput();updateBgThumb();view='background';showPanel('person');toast('背景を生成しました');
  }catch(e){toast(e.message,true);}finally{await seek(video,current).catch(()=>{});lock(false);render();}
 }
 function updateBgThumb(){const img=document.createElement('img');img.alt='復元した背景';img.src=bgCanvas.toDataURL('image/jpeg',.8);$('bgThumb').replaceChildren(img);}
 async function importBackground(f){
  if(!loaded||busy||!f)return;const uri=URL.createObjectURL(f),im=new Image();im.src=uri;
- try{await im.decode();if(Math.abs(im.width/im.height-canvas.width/canvas.height)>.025)throw Error('元動画と縦横比が一致する背景画像を使ってください');bgCanvas.width=im.width;bgCanvas.height=im.height;bgCtx.drawImage(im,0,0);background=true;track=[];scan=[];undo=[];discardOutput();updateBgThumb();setView('background');toast('背景画像を読み込みました');}
+ try{await im.decode();if(Math.abs(im.width/im.height-canvas.width/canvas.height)>.025)throw Error('元動画と縦横比が一致する背景画像を使ってください');bgCanvas.width=im.width;bgCanvas.height=im.height;bgCtx.drawImage(im,0,0);background=true;track=[];scan=[];undo=[];discardOutput();updateBgThumb();setView('background');showPanel('person');toast('背景画像を読み込みました');}
  catch(e){toast(e.message,true);}finally{URL.revokeObjectURL(uri);refresh();render();}
 }
 function point(e){const rect=canvas.getBoundingClientRect(),ratio=Math.min(rect.width/canvas.width,rect.height/canvas.height),w=canvas.width*ratio,h=canvas.height*ratio;return {x:clamp((e.clientX-rect.left-(rect.width-w)/2)/ratio,0,canvas.width),y:clamp((e.clientY-rect.top-(rect.height-h)/2)/ratio,0,canvas.height)};}
@@ -154,7 +157,7 @@ async function runTracking(){
   const sx=trackW/canvas.width,sy=trackH/canvas.height;
   for(const a of anchors){checkCancel();await seek(video,a.t);sampleCtx.drawImage(video,0,0,trackW,trackH);const data=sampleCtx.getImageData(0,0,trackW,trackH).data,box=scaleBox(a.box,sx,sy);aSmall.push({...a,box,hist:anchorHistogram(data,trackW,trackH,box,bg,threshold)});}
   for(let i=0;i<ts.length;i++){checkCancel();await seek(video,ts[i]);sampleCtx.drawImage(video,0,0,trackW,trackH);const data=sampleCtx.getImageData(0,0,trackW,trackH).data;const {components}=detectComponents(data,bg,trackW,trackH,threshold);frames.push({t:ts[i],components});progress('人物を追跡中','フレームを解析 '+(i+1)+' / '+ts.length,(i+1)/ts.length*.93);if(i%4===0)await wait(0);}
-  checkCancel();progress('人物を追跡中','追跡経路を計算しています…',.97);const result=buildTracks(frames,aSmall,trackW,trackH);track=result.map(r=>({...r,box:scaleBox(r.box,1/sx,1/sy)}));scan=frames;view='clean';mode='';discardOutput();revealStage();const poor=track.filter(r=>r.quality<.28).length;toast(poor>track.length*.08?'追跡完了。ずれた箇所は人物の再指定で修正してください。':'追跡完了。除去後の映像を確認してください。');
+  checkCancel();progress('人物を追跡中','追跡経路を計算しています…',.97);const result=buildTracks(frames,aSmall,trackW,trackH);track=result.map(r=>({...r,box:scaleBox(r.box,1/sx,1/sy)}));scan=frames;view='clean';mode='';discardOutput();showPanel('mask');revealStage();const poor=track.filter(r=>r.quality<.28).length;toast(poor>track.length*.08?'追跡完了。ずれた箇所は人物の再指定で修正してください。':'追跡完了。除去後の映像を確認してください。');
  }catch(e){toast(e.message,true);}finally{await seek(video,current).catch(()=>{});lock(false);render();}
 }
 const formatOptions=[];
@@ -168,7 +171,7 @@ async function exportVideo(){
  if(busy||!track.length||!background)return;
  const selected=formatOptions.find(x=>x.ext===$('format').value)||formatOptions[0];
  if(!selected||!canvas.captureStream){toast('このブラウザでは動画の書き出しに対応していません。Chromeなどをお試しください。',true);return;}
- const out=document.createElement('canvas');out.width=canvas.width;out.height=canvas.height;const outCtx=out.getContext('2d'),v=document.createElement('video');v.playsInline=true;v.preload='auto';v.src=url;
+ const out=document.createElement('canvas');out.width=canvas.width;out.height=canvas.height;const outCtx=out.getContext('2d'),v=document.createElement('video');v.playsInline=true;v.preload='auto';v.muted=true;v.src=url;v.load();
  let audioCtx=null,stream=null,recorder=null,animation=0;
  // Resume audio context in the click handler before asynchronous decoding.
  try{if($('audio').checked){const AC=window.AudioContext||window.webkitAudioContext;if(AC){audioCtx=new AC();await audioCtx.resume();}else throw Error('音声付き書き出しはこのブラウザで利用できません。音声保持をオフにしてください。');}}
@@ -177,7 +180,7 @@ async function exportVideo(){
  try{
   await meta(v);checkCancel();await seek(v,0);compose(out,outCtx,v,boxAt(track,0).box);
   stream=out.captureStream(Number($('fps').value));
-  if(audioCtx){const src=audioCtx.createMediaElementSource(v),dest=audioCtx.createMediaStreamDestination();src.connect(dest);for(const a of dest.stream.getAudioTracks())stream.addTrack(a);}else v.muted=true;
+  if(audioCtx){v.muted=false;const src=audioCtx.createMediaElementSource(v),dest=audioCtx.createMediaStreamDestination();src.connect(dest);for(const a of dest.stream.getAudioTracks())stream.addTrack(a);}else v.muted=true;
   recorder=new MediaRecorder(stream,{mimeType:selected.mime,videoBitsPerSecond:Math.max(2000000,Math.round(out.width*out.height*7))});
   const chunks=[];recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
   const stopped=new Promise((resolve,reject)=>{recorder.onstop=()=>resolve(new Blob(chunks,{type:recorder.mimeType||selected.mime}));recorder.onerror=()=>reject(Error('動画のエンコードに失敗しました'));});
@@ -190,7 +193,7 @@ async function exportVideo(){
    step();
   });
   v.pause();if(recorder.state!=='inactive')recorder.stop();const blob=await stopped;checkCancel();if(!blob.size)throw Error('書き出しデータが空でした');
-  downloadUrl=URL.createObjectURL(blob);const a=document.createElement('a');a.href=downloadUrl;a.download=file.name.replace(/\.[^.]+$/,'')+'_onlyme.'+selected.ext;a.textContent='保存する · '+selected.label+' ('+(blob.size/1024/1024).toFixed(1)+' MB)';a.className='download-link';$('downloadArea').append(a);a.click();toast('書き出し完了。保存リンクから再ダウンロードできます。');
+  downloadUrl=URL.createObjectURL(blob);const a=document.createElement('a');a.href=downloadUrl;a.download=file.name.replace(/\.[^.]+$/,'')+'_onlyme.'+selected.ext;a.textContent='保存する · '+selected.label+' ('+(blob.size/1024/1024).toFixed(1)+' MB)';a.className='download-link';$('downloadArea').append(a);showPanel('export');toast('書き出し完了。保存をタップしてください。');
  }catch(e){toast(e.message,true);}finally{cancelAnimationFrame(animation);v.pause();if(recorder&&recorder.state!=='inactive')recorder.stop();stream?.getTracks().forEach(t=>t.stop());if(audioCtx)await audioCtx.close().catch(()=>{});v.removeAttribute('src');v.load();lock(false);render();}
 }
 $('openFile').onclick=$('choose').onclick=()=>fileInput.click();fileInput.onchange=()=>{openFile(fileInput.files[0]);fileInput.value='';};
@@ -205,6 +208,10 @@ $('selectPerson').onclick=()=>{paused();mode='select';view='original';$('clonePa
 $('removeAnchor').onclick=()=>{const index=anchors.findIndex(a=>Math.abs(a.t-video.currentTime)<.12);if(index>=0){anchors.splice(index,1);track=[];scan=[];discardOutput();view='original';updateAnchors();render();}};
 for(const id of ['margin','feather','brush','sensitivity'])$(id).oninput=()=>{$(id+'Val').textContent=id==='sensitivity'?(Number($(id).value)<23?'高':Number($(id).value)>38?'低':'標準'):$(id).value+' px';if(id!=='brush'){discardOutput();render();}};
 for(const id of ['fps','format','audio'])$(id).onchange=discardOutput;
-$('exportBtn').onclick=$('exportTop').onclick=exportVideo;$('cancel').onclick=()=>{cancelled=true;$('progressText').textContent='キャンセルしています…';};
+$('exportBtn').onclick=exportVideo;$('exportTop').onclick=()=>{showPanel('export');if(!matchMedia('(max-width: 740px)').matches)exportVideo();};$('cancel').onclick=()=>{cancelled=true;loadController?.abort();$('progressText').textContent='キャンセルしています…';};
 document.addEventListener('keydown',e=>{if(e.target.matches('input,select,button')||!loaded||busy)return;if(e.code==='Space'){e.preventDefault();$('play').click();}if(e.key==='ArrowLeft')$('prev').click();if(e.key==='ArrowRight')$('next').click();if(e.key==='Escape'){mode='';drag=null;render();}});
 refresh();
+
+
+for(const btn of document.querySelectorAll('[data-panel]'))btn.onclick=()=>showPanel(btn.dataset.panel);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('PWA cache:',e));
