@@ -79,16 +79,16 @@ function compose(out,outctx,v,box){
 }
 function overlay(b,mask=false){
  if(!b)return;const p=padded(b),s=Math.max(1,canvas.width/650);
- ctx.save();if(mask){ctx.fillStyle='rgba(10,18,27,.62)';ctx.beginPath();ctx.rect(0,0,canvas.width,canvas.height);ctx.rect(p.x,p.y,p.w,p.h);ctx.fill('evenodd');ctx.fillStyle='rgba(100,230,192,.17)';ctx.fillRect(p.x,p.y,p.w,p.h);}
- ctx.strokeStyle='#8ae5d2';ctx.lineWidth=2*s;ctx.setLineDash([5*s,4*s]);ctx.strokeRect(p.x,p.y,p.w,p.h);ctx.setLineDash([]);ctx.strokeStyle='#e0fff2';ctx.lineWidth=2*s;ctx.strokeRect(b.x,b.y,b.w,b.h);ctx.restore();
+ ctx.save();if(mask){ctx.fillStyle='rgba(10,18,27,.62)';ctx.beginPath();ctx.rect(0,0,canvas.width,canvas.height);ctx.rect(p.x,p.y,p.w,p.h);ctx.fill('evenodd');ctx.fillStyle='rgba(0,200,255,.17)';ctx.fillRect(p.x,p.y,p.w,p.h);}
+ ctx.strokeStyle='#00c8ff';ctx.lineWidth=2*s;ctx.setLineDash([5*s,4*s]);ctx.strokeRect(p.x,p.y,p.w,p.h);ctx.setLineDash([]);ctx.strokeStyle='#ff63c6';ctx.lineWidth=2*s;ctx.strokeRect(b.x,b.y,b.w,b.h);ctx.restore();
 }
 function render(){
  if(!loaded||video.readyState<2)return;const a=activeBox(video.currentTime),b=a?.box;
  if(view==='background')scaledBackground();else if(view==='clean'&&background&&track.length)compose(canvas,ctx,video,b);else{ctx.drawImage(video,0,0,canvas.width,canvas.height);if(view==='mask'||mode==='select')overlay(b,view==='mask');}
- if(drag&&mode==='select'&&drag.box){ctx.save();ctx.strokeStyle='#8ae5d2';ctx.fillStyle='rgba(100,230,192,.15)';ctx.lineWidth=Math.max(2,canvas.width/450);ctx.fillRect(drag.box.x,drag.box.y,drag.box.w,drag.box.h);ctx.strokeRect(drag.box.x,drag.box.y,drag.box.w,drag.box.h);ctx.restore();}
- if(view==='background'&&clonePoint){ctx.save();ctx.strokeStyle='#8ae5d2';ctx.lineWidth=2;let s=8*canvas.width/1000;ctx.beginPath();ctx.moveTo(clonePoint.x-s,clonePoint.y);ctx.lineTo(clonePoint.x+s,clonePoint.y);ctx.moveTo(clonePoint.x,clonePoint.y-s);ctx.lineTo(clonePoint.x,clonePoint.y+s);ctx.stroke();ctx.restore();}
+ if(drag&&mode==='select'&&drag.box){ctx.save();ctx.strokeStyle='#00c8ff';ctx.fillStyle='rgba(0,200,255,.15)';ctx.lineWidth=Math.max(2,canvas.width/450);ctx.fillRect(drag.box.x,drag.box.y,drag.box.w,drag.box.h);ctx.strokeRect(drag.box.x,drag.box.y,drag.box.w,drag.box.h);ctx.restore();}
+ if(view==='background'&&clonePoint){ctx.save();ctx.strokeStyle='#00c8ff';ctx.lineWidth=2;let s=8*canvas.width/1000;ctx.beginPath();ctx.moveTo(clonePoint.x-s,clonePoint.y);ctx.lineTo(clonePoint.x+s,clonePoint.y);ctx.moveTo(clonePoint.x,clonePoint.y-s);ctx.lineTo(clonePoint.x,clonePoint.y+s);ctx.stroke();ctx.restore();}
  $('canvasLabel').textContent={original:'元動画',clean:'除去後',mask:'保持領域',background:'復元背景'}[view];
- $('canvasHelp').textContent=mode==='select'?'残したい人物の全身をドラッグで囲む':mode==='cloneSource'?'コピーしたい背景の位置をタップ':mode==='clonePaint'?'消したい部分をなぞる':view==='mask'?'緑の枠内の元映像を保持します':'';
+ $('canvasHelp').textContent=mode==='select'?'残したい人物の全身をドラッグで囲む':mode==='cloneSource'?'コピーしたい背景の位置をタップ':mode==='clonePaint'?'消したい部分をなぞる':view==='mask'?'青い枠内の元映像を保持します':'';
  $('time').textContent=fmt(video.currentTime);scrub.value=video.currentTime;$('playhead').style.left=(video.currentTime/video.duration*100)+'%';$('trackStatus').textContent=track.length?(a?.quality<.28?'追跡要確認':'追跡済み'):anchors.length?'人物指定済み':'未指定';$('removeAnchor').disabled=busy||!anchors.some(a=>Math.abs(a.t-video.currentTime)<.12);
 }
 function updateLoop(){if(!video.paused&&!video.ended){render();raf=requestAnimationFrame(updateLoop);}}
