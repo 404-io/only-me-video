@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101319">
+<title>OnlyMe — 自分以外消すツール</title>
+<meta name="description" content="固定カメラの動画から自分以外の人物を消す、ブラウザ内完結型の無料動画編集ツール。">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="topbar"><div class="brand"><span class="brand-symbol"><i></i><i></i><i></i></span><div>OnlyMe<span class="brand-suffix">自分以外消すツール</span></div></div><div class="project"><span id="fileName">新規プロジェクト</span><span class="filemeta" id="fileMeta">動画未選択</span></div><div class="top-actions"><button class="button secondary" id="openFile">動画を開く</button><button class="button primary" id="exportTop" disabled>書き出し</button></div></header>
+<main class="workspace">
+<section class="editor">
+  <div class="stage-header"><div><h1>プレビュー</h1></div><div class="segmented" id="views"><button data-view="original" class="active" disabled>元動画</button><button data-view="clean" disabled>除去後</button><button data-view="mask" disabled>保持領域</button><button data-view="background" disabled>背景</button></div></div>
+  <div class="stage" id="stage">
+    <div class="empty" id="empty">
+      <div class="drop-icon"><span class="film"><span>▶</span></span><span class="plus">+</span></div>
+      <h2>動画を読み込む</h2><p>固定カメラで撮影した動画を選択してください。</p><button class="button primary big" id="choose">動画ファイルを選択</button><span class="muted">またはここにドラッグ＆ドロップ<br>MP4、MOV、WebM（ブラウザ対応形式）</span>
+    </div>
+    <div class="canvas-wrap hidden" id="canvasWrap"><canvas id="preview"></canvas><div class="canvas-label" id="canvasLabel">元動画</div><div class="canvas-help" id="canvasHelp"></div></div>
+    <div class="progress-overlay hidden" id="progressOverlay"><div class="progress-card"><div class="spinner"></div><strong id="progressTitle">処理中</strong><p id="progressText"></p><div class="progress-track"><div id="progressBar"></div></div><button class="button secondary" id="cancel">キャンセル</button></div></div>
+  </div>
+  <div class="transport"><div class="transport-buttons"><button id="prev" class="iconbtn" aria-label="0.1秒戻る" title="0.1秒戻る" disabled>‹</button><button id="play" class="play" aria-label="再生・一時停止" disabled>▶</button><button id="next" class="iconbtn" aria-label="0.1秒進む" title="0.1秒進む" disabled>›</button></div><div class="timecode"><span id="time">00:00.00</span><span> / </span><span id="duration">00:00.00</span></div><div class="transport-right"><span id="trackStatus" class="status-text">未選択</span><button id="fullscreen" class="iconbtn" aria-label="全画面プレビュー" title="全画面プレビュー" disabled>⛶</button></div></div>
+  <div class="timeline">
+    <div class="timeline-title"><div><h2>タイムライン</h2></div><button id="removeAnchor" class="small-button" disabled>現在の指定を削除</button></div>
+    <div class="ruler" id="ruler"><span>00:00</span><span>00:00</span><span>00:00</span><span>00:00</span><span>00:00</span></div>
+    <div class="timeline-body"><div class="track-name"><span class="track-icon">▤</span> 動画</div><div class="track-space"><div class="video-track" id="videoTrack"><span id="clipName">読み込み待ち</span></div><div class="playhead" id="playhead"></div><input type="range" min="0" max="1" step="0.01" value="0" id="scrubber" aria-label="再生位置" disabled></div></div>
+    <div class="timeline-body anchor-line"><div class="track-name"><span class="diamond">◆</span> 人物指定</div><div class="track-space anchors" id="anchors"><span id="anchorEmpty">人物の位置を指定すると表示されます</span></div></div>
+  </div>
+  <div class="below"><span class="privacy-icon">◉</span><span>動画は端末内で処理されます。サーバーにアップロードされません。</span></div>
+</section>
+<aside class="inspector">
+  <div class="inspector-heading"><h2>自分以外を消す</h2><span class="muted">固定カメラ向け</span></div>
+  <section class="panel">
+    <div class="panel-title"><div class="step-number">1</div><h3>背景を復元</h3><span class="panel-status" id="bgStatus">未処理</span></div>
+    <div class="background-thumb" id="bgThumb"><span>背景プレビュー</span></div>
+    <p class="description">動画の複数フレームの中央値から、人物のいない背景を推定します。</p>
+    <button class="button secondary full" id="generateBg" disabled>背景を生成</button>
+    <div class="button-line"><button class="text-button" id="importBg" disabled>背景画像を指定</button><button class="text-button" id="editBg" disabled>背景を修正</button></div>
+    <div class="subpanel hidden" id="clonePanel"><p class="description">背景のきれいな箇所をコピーして、残った人物を上から塗ります。</p><div class="button-line"><button class="button secondary" id="cloneSource">コピー元を選択</button><button class="button secondary" id="clonePaint">ブラシ</button></div><label class="range-label" for="brush">ブラシサイズ <output id="brushVal">24 px</output></label><input type="range" id="brush" min="5" max="100" value="24"><div class="button-line"><button class="text-button" id="undoBg">元に戻す</button><button class="text-button" id="finishBg">完了</button></div></div>
+  </section>
+  <section class="panel">
+    <div class="panel-title"><div class="step-number">2</div><h3>自分を指定</h3><span class="panel-status" id="personStatus">未指定</span></div>
+    <p class="description">元動画を一時停止し、自分の全身を囲むようにドラッグしてください。</p>
+    <button class="button secondary full" id="selectPerson" disabled>人物の範囲を指定</button>
+    <div class="row-note" id="anchorCount">指定ポイントなし</div>
+    <button class="button primary full" id="trackPerson" disabled>人物を追跡</button>
+    <p class="note">追跡がずれた位置では再度指定して、追跡をやり直せます。</p>
+  </section>
+  <section class="panel">
+    <div class="panel-title"><div class="step-number">3</div><h3>保持領域を調整</h3></div>
+    <label class="range-label" for="margin">余白 <output id="marginVal">33 px</output></label><input type="range" id="margin" min="0" max="110" value="33">
+    <label class="range-label" for="feather">境界のぼかし <output id="featherVal">9 px</output></label><input type="range" id="feather" min="0" max="44" value="9">
+    <label class="range-label" for="sensitivity">検出感度 <output id="sensitivityVal">標準</output></label><input type="range" id="sensitivity" min="12" max="60" value="28">
+    <p class="note">余白は幅1,000pxの動画を基準に自動拡縮します。感度変更時は追跡を再実行してください。</p>
+  </section>
+  <section class="panel export-panel"><div class="panel-title"><div class="step-number">4</div><h3>書き出し</h3></div>
+    <div class="form-row"><label for="format">形式</label><select id="format"><option value="auto">自動選択</option></select></div>
+    <div class="form-row"><label for="fps">フレームレート</label><select id="fps"><option value="24">24 fps</option><option selected value="30">30 fps</option><option value="60">60 fps</option></select></div>
+    <label class="check"><input type="checkbox" id="audio" checked> 元動画の音声を保持</label>
+    <button class="button primary full" id="exportBtn" disabled>動画を書き出す</button><div id="downloadArea"></div>
+    <p class="note">元の解像度で保存します。FPSは上で指定した値、形式はブラウザの対応状況によります。</p>
+  </section>
+</aside>
+</main>
+<input type="file" accept="video/*,.mov,.mp4,.webm" id="fileInput" hidden>
+<input type="file" accept="image/*" id="bgInput" hidden>
+<video id="video" playsinline preload="auto"></video>
+<div id="toast" role="status" class="toast hidden"></div>
+<script type="module" src="./app.js"></script>
+</body></html>
